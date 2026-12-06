@@ -67,3 +67,18 @@ export async function saveRoster(
   revalidatePath(`/admin/courses/${courseId}`);
   return { ok: true, count: records.length };
 }
+
+/** 시험·정정용: 교육생의 기기 등록을 지워 다음 출결 때 다시 본인확인하게 한다. */
+export async function resetDevice(courseId: string, traineeId: string): Promise<void> {
+  await requireAdmin();
+  if (!UUID.test(courseId) || !UUID.test(traineeId)) return;
+
+  const { error } = await getSupabase()
+    .from("trainees")
+    .update({ device_id: null, registered_at: null })
+    .eq("id", traineeId)
+    .eq("course_id", courseId);
+  if (error) console.error("기기 초기화 실패:", error.code, error.message);
+
+  revalidatePath(`/admin/courses/${courseId}`);
+}

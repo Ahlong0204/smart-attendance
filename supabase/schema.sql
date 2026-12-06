@@ -77,3 +77,8 @@ begin
     execute format('grant all on public.%I to service_role', t);
   end loop;
 end $$;
+
+-- ===== 2단계 추가 (여러 번 실행해도 안전) =====
+-- 한 과정 안에서 같은 기기를 두 사람이 등록하지 못하게 DB가 직접 막는다 (1기기 1인)
+create unique index if not exists trainees_course_device_uq
+  on trainees (course_id, device_id) where device_id is not null;
