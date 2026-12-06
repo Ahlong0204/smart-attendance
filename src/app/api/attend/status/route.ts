@@ -1,11 +1,10 @@
 import { connection } from "next/server";
 import { findByDevice, isDeviceId, isUuid } from "@/lib/attend";
-import { attendOpen } from "@/lib/attendGuard";
+import { verifyToken } from "@/lib/qrToken";
 
-/** 이 기기가 이미 등록된 기기인지 알려 준다. (등록돼 있으면 이름·소속만 돌려줌) */
+/** 이 기기가 이미 등록된 기기인지 알려 준다. QR 토큰이 유효할 때만 응답한다. */
 export async function POST(request: Request) {
   await connection();
-  if (!attendOpen()) return Response.json({ state: "closed" }, { status: 403 });
 
   let body: Record<string, unknown>;
   try {
@@ -13,8 +12,12 @@ export async function POST(request: Request) {
   } catch {
     return Response.json({ state: "error" }, { status: 400 });
   }
-  if (!isUuid(body.courseId) || !isDeviceId(body.deviceId)) return Response.json({ state: "error" }, { status: 400 });
+  const { courseId, deviceId, type, token } = body;
+  if (!isUuid(courseId) || !isDeviceId(deviceId) || (type !== "in" && type !== "out")) {
+    return Response.json({ state: "error" }, { status: 400 });
+  }
+  if (!verifyToken(courseId, type, token)) return Response.json({ state: "expired" }, { status: 403 });
 
-  const t = await findByDevice(body.courseId, body.deviceId);
+  const t = await findByDevice(courseId, deviceId);
   return Response.json(t ? { state: "registered", name: t.name, org: t.org } : { state: "unregistered" });
 }

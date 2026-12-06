@@ -1,6 +1,10 @@
 import "server-only";
 import { getSupabase } from "./supabase";
 import { timeKST, todayKST } from "./kst";
+import { verifyToken } from "./qrToken";
+
+export const BAD_TOKEN_MESSAGE =
+  "QR 코드의 유효 시간이 지났거나 올바르지 않습니다. 강의실 화면의 QR을 다시 스캔해 주세요.";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEVICE = /^[0-9a-f-]{20,64}$/i;
@@ -68,12 +72,17 @@ async function record(courseId: string, t: Trainee, deviceId: string, type: "in"
 export async function attend(input: {
   courseId: unknown;
   type: unknown;
+  token: unknown;
   deviceId: unknown;
   identity?: { name?: unknown; phone4?: unknown } | null;
 }): Promise<AttendResult> {
   const { courseId, type, deviceId } = input;
-  if (!isUuid(courseId) || !isDeviceId(deviceId)) return fail("bad_request", "잘못된 요청입니다.");
-  if (type !== "in") return fail("not_ready", "퇴교 처리는 아직 준비 중입니다.");
+  if (!isUuid(courseId) || !isDeviceId(deviceId) || (type !== "in" && type !== "out")) {
+    return fail("bad_request", "잘못된 요청입니다.");
+  }
+  // 회전 QR 토큰: 현재 또는 직전 30초 시간창만 인정 (대리 출결 방지)
+  if (!verifyToken(courseId, type, input.token)) return fail("bad_token", BAD_TOKEN_MESSAGE);
+  if (type === "out") return fail("not_ready", "퇴교 처리는 아직 준비 중입니다.");
 
   const db = getSupabase();
   const { data: course } = await db

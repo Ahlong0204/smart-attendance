@@ -11,6 +11,7 @@ type Stage =
   | { name: "blocked"; message: string };
 
 const KEY = "attendance_device_id";
+const EXPIRED = "QR 코드의 유효 시간이 지났습니다. 강의실 화면의 QR을 다시 스캔해 주세요.";
 
 function newId(): string {
   if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
@@ -37,7 +38,7 @@ function getDeviceId(): string | null {
 
 const big = "w-full rounded-2xl p-5 text-2xl font-bold";
 
-export default function AttendClient({ courseId, courseName, type }: { courseId: string; courseName: string; type: "in" | "out" }) {
+export default function AttendClient({ courseId, courseName, type, token }: { courseId: string; courseName: string; type: "in" | "out"; token: string }) {
   const label = type === "in" ? "입교" : "퇴교";
   const [stage, setStage] = useState<Stage>({ name: "loading" });
   const [deviceId, setDeviceId] = useState<string | null>(null);
@@ -56,12 +57,13 @@ export default function AttendClient({ courseId, courseName, type }: { courseId:
         const r = await fetch("/api/attend/status", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ courseId, deviceId: id }),
+          body: JSON.stringify({ courseId, type, token, deviceId: id }),
         });
         const d = await r.json();
         if (!alive) return;
         if (d.state === "registered") setStage({ name: "confirm", who: d.name, org: d.org });
         else if (d.state === "unregistered") setStage({ name: "identity" });
+        else if (d.state === "expired") setStage({ name: "fatal", message: EXPIRED });
         else setStage({ name: "fatal", message: "지금은 출결 화면을 사용할 수 없습니다." });
       } catch {
         if (alive) setStage({ name: "fatal", message: "네트워크 오류입니다. 연결을 확인하고 다시 열어 주세요." });
@@ -71,7 +73,7 @@ export default function AttendClient({ courseId, courseName, type }: { courseId:
     return () => {
       alive = false;
     };
-  }, [courseId]);
+  }, [courseId, type, token]);
 
   async function submit(identity?: { name: string; phone4: string }) {
     if (!deviceId || busy) return;
@@ -80,7 +82,7 @@ export default function AttendClient({ courseId, courseName, type }: { courseId:
       const r = await fetch("/api/attend", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ courseId, type, deviceId, identity: identity ?? null }),
+        body: JSON.stringify({ courseId, type, token, deviceId, identity: identity ?? null }),
       });
       const d = await r.json();
       if (d.status === "ok" || d.status === "already") {
@@ -89,6 +91,8 @@ export default function AttendClient({ courseId, courseName, type }: { courseId:
         setStage({ name: "identity" });
       } else if (["not_found", "bad_identity", "locked"].includes(d.code)) {
         setStage({ name: "identity", notice: d.message });
+      } else if (d.code === "bad_token") {
+        setStage({ name: "fatal", message: EXPIRED });
       } else {
         setStage({ name: "blocked", message: d.message ?? "처리하지 못했습니다." });
       }

@@ -52,13 +52,18 @@ export default async function CoursePage({ params }: PageProps<"/admin/courses/[
       </div>
 
       <section className="rounded-xl border-2 border-dashed border-amber-500 p-4">
-        <h2 className="mb-2 text-2xl font-bold">출결 화면 시험 링크 (임시)</h2>
+        <h2 className="mb-2 text-2xl font-bold">강의실 QR 화면</h2>
         <p className="mb-3 text-gray-600 dark:text-gray-400 break-keep">
-          3단계에서 QR로 대체됩니다. 내 컴퓨터에서만 열립니다. 오늘({today})이 교육 기간에 들어 있어야 합니다.
+          강의실 PC·TV에서 열어 교육생이 스캔하게 합니다. 오늘({today})이 교육 기간에 들어 있어야 출결됩니다.
         </p>
-        <a href={`/attend/${course.id}?type=in`} target="_blank" className="inline-block rounded-lg bg-amber-600 px-5 py-3 text-lg font-bold text-white">
-          입교 화면 열기
-        </a>
+        <div className="flex gap-3">
+          <Link href={`/admin/classroom/${course.id}?type=in`} className="rounded-lg bg-blue-700 px-5 py-3 text-lg font-bold text-white">
+            입교 QR
+          </Link>
+          <Link href={`/admin/classroom/${course.id}?type=out`} className="rounded-lg bg-indigo-700 px-5 py-3 text-lg font-bold text-white">
+            퇴교 QR
+          </Link>
+        </div>
       </section>
 
       <section>
