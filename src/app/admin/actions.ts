@@ -43,3 +43,29 @@ export async function createCourse(_prev: CourseState, formData: FormData): Prom
   revalidatePath("/admin");
   redirect(`/admin/courses/${data.id}`);
 }
+
+export type DemoState = { error?: string };
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/* eslint-disable @typescript-eslint/no-unused-vars -- useActionState가 넘겨 주는 인자라 쓰지 않아도 자리가 필요하다 */
+/** 시연 모드: 켜면 오늘을 마지막 날로 간주해 퇴교 때 설문을 띄운다. */
+export async function setDemoMode(courseId: string, on: boolean, _prev: DemoState, _form: FormData): Promise<DemoState> {
+  await requireAdmin();
+  if (!UUID_RE.test(courseId)) return { error: "잘못된 과정입니다." };
+
+  const { error } = await getSupabase().from("courses").update({ demo_last_day: on }).eq("id", courseId);
+  if (error) {
+    console.error("시연 모드 변경 실패:", error.code, error.message);
+    return {
+      error:
+        (error.code === "42703" || error.code === "PGRST204")
+          ? "DB에 demo_last_day 열이 없습니다. Supabase SQL Editor에서 supabase/schema.sql의 4단계 부분을 실행해 주세요."
+          : "변경하지 못했습니다. 잠시 후 다시 시도해 주세요.",
+    };
+  }
+
+  revalidatePath(`/admin/courses/${courseId}`);
+  revalidatePath(`/admin/classroom/${courseId}`);
+  return {};
+}

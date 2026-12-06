@@ -1,7 +1,9 @@
 import "server-only";
 import { getSupabase } from "./supabase";
 import { timeKST, todayKST } from "./kst";
-import { verifyToken } from "./qrToken";
+import { verifyToken, type AttendType } from "./qrToken";
+import { issueTicket } from "./ticket";
+import { getSummary, type Summary } from "./progress";
 
 export const BAD_TOKEN_MESSAGE =
   "QR 코드의 유효 시간이 지났거나 올바르지 않습니다. 강의실 화면의 QR을 다시 스캔해 주세요.";
@@ -14,15 +16,34 @@ export const isUuid = (s: unknown): s is string => typeof s === "string" && UUID
 export const isDeviceId = (s: unknown): s is string => typeof s === "string" && DEVICE.test(s);
 
 export type AttendResult =
-  | { status: "ok"; name: string; time: string }
-  | { status: "already"; name: string; time: string }
+  | { status: "ok"; name: string; time: string; summary?: Summary }
+  | { status: "already"; name: string; time: string; summary?: Summary }
+  | { status: "survey_required"; name: string; ticket: string }
   | { status: "need_identity" }
   | { status: "error"; code: string; message: string };
 
-const fail = (code: string, message: string): AttendResult => ({ status: "error", code, message });
+export const fail = (code: string, message: string): AttendResult => ({ status: "error", code, message });
 const tag = (deviceId: string) => `기기 ${deviceId.slice(0, 8)}`;
 
-type Trainee = { id: string; name: string; org: string; device_id: string | null };
+export type Trainee = { id: string; name: string; org: string; device_id: string | null };
+export type Course = { id: string; start_date: string; end_date: string; days: number; demo_last_day: boolean };
+
+/** 마지막 날: 종료일이거나, 담당자가 시연 모드를 켠 경우 */
+export const isLastDay = (c: Course, today: string) => c.demo_last_day || today === c.end_date;
+
+export async function getCourse(courseId: string): Promise<Course | null> {
+  const db = getSupabase();
+  const full = await db.from("courses").select("id, start_date, end_date, days, demo_last_day").eq("id", courseId).maybeSingle();
+  if (!full.error) return full.data;
+
+  // demo_last_day 열이 아직 없는 경우(4단계 SQL 미실행)에도 입교·일반 퇴교는 동작하게 한다
+  if (full.error.code === "42703") {
+    const basic = await db.from("courses").select("id, start_date, end_date, days").eq("id", courseId).maybeSingle();
+    return basic.data ? { ...basic.data, demo_last_day: false } : null;
+  }
+  console.error("과정 조회 실패:", full.error.code, full.error.message);
+  return null;
+}
 
 /** 기기로 등록된 교육생 찾기 (등록 안 된 기기면 null) */
 export async function findByDevice(courseId: string, deviceId: string): Promise<Trainee | null> {
@@ -42,31 +63,62 @@ async function addWarning(courseId: string, traineeId: string | null, type: stri
   if (error) console.error("경고 기록 실패:", error.code, error.message);
 }
 
-async function record(courseId: string, t: Trainee, deviceId: string, type: "in"): Promise<AttendResult> {
+async function withSummary(course: Course, traineeId: string, type: AttendType) {
+  if (type !== "out") return {};
+  return { summary: await getSummary(course.id, traineeId, course.days, isLastDay(course, todayKST())) };
+}
+
+/** 출결 한 건을 기록한다. 같은 날 같은 구분이면 '이미 처리됨'. */
+export async function record(course: Course, t: Trainee, deviceId: string, type: AttendType): Promise<AttendResult> {
   const db = getSupabase();
   const date = todayKST();
   const { data, error } = await db
     .from("attendance")
-    .insert({ trainee_id: t.id, course_id: courseId, date, type, device_id: deviceId })
+    .insert({ trainee_id: t.id, course_id: course.id, date, type, device_id: deviceId })
     .select("created_at")
     .single();
 
-  if (!error && data) return { status: "ok", name: t.name, time: timeKST(data.created_at) };
+  if (!error && data) return { status: "ok", name: t.name, time: timeKST(data.created_at), ...(await withSummary(course, t.id, type)) };
 
   if (error?.code === "23505") {
-    // 같은 날 같은 구분은 한 번만 기록: 이미 처리됨
-    const { data: prev } = await db
-      .from("attendance")
-      .select("created_at")
-      .eq("trainee_id", t.id)
-      .eq("date", date)
-      .eq("type", type)
-      .maybeSingle();
-    return { status: "already", name: t.name, time: prev ? timeKST(prev.created_at) : "" };
+    const prev = await findOut(t.id, date, type);
+    return { status: "already", name: t.name, time: prev ? timeKST(prev) : "", ...(await withSummary(course, t.id, type)) };
   }
 
   console.error("출결 저장 실패:", error?.code, error?.message);
   return fail("save_failed", "출결을 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+}
+
+/** 오늘 그 구분의 출결이 있으면 기록 시각을 돌려준다 */
+export async function findOut(traineeId: string, date: string, type: AttendType): Promise<string | null> {
+  const { data } = await getSupabase()
+    .from("attendance")
+    .select("created_at")
+    .eq("trainee_id", traineeId)
+    .eq("date", date)
+    .eq("type", type)
+    .maybeSingle();
+  return data?.created_at ?? null;
+}
+
+/** 본인확인이 끝난 교육생의 출결을 마무리한다. (퇴교는 마지막 날이면 설문부터) */
+async function complete(course: Course, t: Trainee, deviceId: string, type: AttendType): Promise<AttendResult> {
+  if (type === "in") return record(course, t, deviceId, "in");
+
+  const today = todayKST();
+  const prev = await findOut(t.id, today, "out");
+  if (prev) return { status: "already", name: t.name, time: timeKST(prev), ...(await withSummary(course, t.id, "out")) };
+
+  if (isLastDay(course, today)) {
+    const { data: done } = await getSupabase()
+      .from("survey_completions")
+      .select("trainee_id")
+      .eq("trainee_id", t.id)
+      .eq("course_id", course.id)
+      .maybeSingle();
+    if (!done) return { status: "survey_required", name: t.name, ticket: issueTicket(course.id, t.id, deviceId) };
+  }
+  return record(course, t, deviceId, "out");
 }
 
 export async function attend(input: {
@@ -82,14 +134,9 @@ export async function attend(input: {
   }
   // 회전 QR 토큰: 현재 또는 직전 30초 시간창만 인정 (대리 출결 방지)
   if (!verifyToken(courseId, type, input.token)) return fail("bad_token", BAD_TOKEN_MESSAGE);
-  if (type === "out") return fail("not_ready", "퇴교 처리는 아직 준비 중입니다.");
 
   const db = getSupabase();
-  const { data: course } = await db
-    .from("courses")
-    .select("id, start_date, end_date")
-    .eq("id", courseId)
-    .maybeSingle();
+  const course = await getCourse(courseId);
   if (!course) return fail("no_course", "과정을 찾을 수 없습니다.");
 
   const today = todayKST();
@@ -101,7 +148,7 @@ export async function attend(input: {
 
   // ① 본인확인 정보 없이 요청: 이미 등록된 기기만 통과
   if (!input.identity) {
-    if (known) return record(courseId, known, deviceId, "in");
+    if (known) return complete(course, known, deviceId, type);
     return { status: "need_identity" };
   }
 
@@ -152,7 +199,7 @@ export async function attend(input: {
     );
   }
 
-  if (known && known.id === found.id) return record(courseId, found, deviceId, "in");
+  if (known && known.id === found.id) return complete(course, found, deviceId, type);
 
   // 이 기기는 아직 아무도 등록하지 않음 → 본인 기기로 등록
   const changed = found.device_id !== null;
@@ -179,5 +226,5 @@ export async function attend(input: {
     );
   }
 
-  return record(courseId, { ...found, device_id: deviceId }, deviceId, "in");
+  return complete(course, { ...found, device_id: deviceId }, deviceId, type);
 }

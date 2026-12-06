@@ -82,3 +82,7 @@ end $$;
 -- 한 과정 안에서 같은 기기를 두 사람이 등록하지 못하게 DB가 직접 막는다 (1기기 1인)
 create unique index if not exists trainees_course_device_uq
   on trainees (course_id, device_id) where device_id is not null;
+
+-- ===== 4단계 추가 (여러 번 실행해도 안전) =====
+-- 시연 모드: 켜면 '오늘'을 마지막 날로 간주해 퇴교 때 설문을 띄운다 (과정별 스위치)
+alter table courses add column if not exists demo_last_day boolean not null default false;

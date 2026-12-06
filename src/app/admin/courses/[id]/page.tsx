@@ -2,6 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
+import { getCourse, isLastDay } from "@/lib/attend";
+import DemoSwitch from "@/app/admin/DemoSwitch";
 import { dateTimeKST, todayKST } from "@/lib/kst";
 import RosterUploader from "./RosterUploader";
 import { resetDevice } from "./actions";
@@ -20,18 +22,16 @@ export default async function CoursePage({ params }: PageProps<"/admin/courses/[
   if (!UUID.test(id)) notFound();
 
   const db = getSupabase();
-  const { data: course } = await db
-    .from("courses")
-    .select("id, name, start_date, end_date, days")
-    .eq("id", id)
-    .maybeSingle();
-  if (!course) notFound();
+  const base = await getCourse(id);
+  if (!base) notFound();
+  const { data: nameRow } = await db.from("courses").select("name").eq("id", id).maybeSingle();
+  const course = { ...base, name: nameRow?.name ?? "" };
 
   const today = todayKST();
 
-  const [{ data: trainees }, { data: todayIn }, { data: warnings }] = await Promise.all([
+  const [{ data: trainees }, { data: todayAtt }, { data: warnings }] = await Promise.all([
     db.from("trainees").select("id, name, org, phone_last4, device_id").eq("course_id", id).order("name"),
-    db.from("attendance").select("trainee_id").eq("course_id", id).eq("date", today).eq("type", "in"),
+    db.from("attendance").select("trainee_id, type").eq("course_id", id).eq("date", today),
     db
       .from("warnings")
       .select("id, type, detail, created_at, trainees(name)")
@@ -39,7 +39,9 @@ export default async function CoursePage({ params }: PageProps<"/admin/courses/[
       .order("created_at", { ascending: false })
       .limit(30),
   ]);
-  const inToday = new Set((todayIn ?? []).map((a) => a.trainee_id));
+  const inToday = new Set((todayAtt ?? []).filter((a) => a.type === "in").map((a) => a.trainee_id));
+  const outToday = new Set((todayAtt ?? []).filter((a) => a.type === "out").map((a) => a.trainee_id));
+  const lastDayToday = isLastDay(course, today);
 
   return (
     <div className="flex flex-col gap-8">
@@ -50,6 +52,13 @@ export default async function CoursePage({ params }: PageProps<"/admin/courses/[
           {course.start_date} ~ {course.end_date} · 교육일수 {course.days}일
         </p>
       </div>
+
+      <DemoSwitch courseId={course.id} enabled={course.demo_last_day} />
+      {lastDayToday && (
+        <p className="rounded-xl bg-amber-100 p-3 text-lg font-semibold text-black">
+          오늘은 이 과정의 마지막 날로 처리됩니다{course.demo_last_day ? " (시연 모드)" : ""}. 퇴교할 때 설문이 나옵니다.
+        </p>
+      )}
 
       <section className="rounded-xl border-2 border-dashed border-amber-500 p-4">
         <h2 className="mb-2 text-2xl font-bold">강의실 QR 화면</h2>
@@ -79,7 +88,7 @@ export default async function CoursePage({ params }: PageProps<"/admin/courses/[
               <thead className="bg-gray-100 dark:bg-gray-800">
                 <tr>
                   <th className="p-2">이름</th><th className="p-2">소속</th><th className="p-2">뒷4자리</th>
-                  <th className="p-2">기기 등록</th><th className="p-2">오늘 입교</th><th className="p-2"></th>
+                  <th className="p-2">기기 등록</th><th className="p-2">오늘 입교</th><th className="p-2">오늘 퇴교</th><th className="p-2"></th>
                 </tr>
               </thead>
               <tbody>
@@ -90,6 +99,7 @@ export default async function CoursePage({ params }: PageProps<"/admin/courses/[
                     <td className="p-2">{t.phone_last4}</td>
                     <td className="p-2">{t.device_id ? "등록됨" : "-"}</td>
                     <td className="p-2">{inToday.has(t.id) ? "✅" : "-"}</td>
+                    <td className="p-2">{outToday.has(t.id) ? "✅" : "-"}</td>
                     <td className="p-2">
                       {t.device_id && (
                         <form action={resetDevice.bind(null, course.id, t.id)}>
