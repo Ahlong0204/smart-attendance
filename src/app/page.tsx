@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import Link from "next/link";
 import { connection } from "next/server";
 import { checkDatabase } from "@/lib/health";
 
@@ -9,6 +10,9 @@ export default function Home() {
         <Status />
       </Suspense>
       <p className="text-base text-gray-500">스마트 출결·설문 연동 시스템</p>
+      <Link href="/admin" className="rounded-lg bg-blue-700 px-6 py-4 text-xl font-bold text-white">
+        담당자 화면
+      </Link>
     </main>
   );
 }

@@ -1,0 +1,69 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { requireAdmin } from "@/lib/auth";
+import { getSupabase } from "@/lib/supabase";
+import { checkRoster, decodeCsv, keyOf, type RosterResult } from "@/lib/roster";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_BYTES = 500_000;
+
+async function readAndCheck(courseId: string, formData: FormData): Promise<RosterResult> {
+  if (!UUID.test(courseId)) return { ok: false, error: "잘못된 과정입니다." };
+
+  const file = formData.get("file");
+  if (!(file instanceof File) || file.size === 0) return { ok: false, error: "CSV 파일을 선택해 주세요." };
+  if (file.size > MAX_BYTES) return { ok: false, error: "파일이 너무 큽니다. (500KB 이하)" };
+
+  const db = getSupabase();
+  const { data: course } = await db.from("courses").select("id").eq("id", courseId).maybeSingle();
+  if (!course) return { ok: false, error: "과정을 찾을 수 없습니다." };
+
+  const { data: existing, error } = await db
+    .from("trainees")
+    .select("name, phone_last4")
+    .eq("course_id", courseId);
+  if (error) {
+    console.error("명단 조회 실패:", error.code, error.message);
+    return { ok: false, error: "기존 명단을 불러오지 못했습니다." };
+  }
+
+  const set = new Set((existing ?? []).map((t) => keyOf(t.name, t.phone_last4)));
+  return checkRoster(decodeCsv(await file.arrayBuffer()), set);
+}
+
+/** 1단계: 저장하지 않고 검사 결과만 돌려준다 (미리보기). */
+export async function previewRoster(courseId: string, formData: FormData): Promise<RosterResult> {
+  await requireAdmin();
+  return readAndCheck(courseId, formData);
+}
+
+/** 2단계: 오류가 하나도 없을 때만 저장한다. (파일을 서버에서 다시 검사) */
+export async function saveRoster(
+  courseId: string,
+  formData: FormData,
+): Promise<{ ok: true; count: number } | { ok: false; error: string }> {
+  await requireAdmin();
+
+  const result = await readAndCheck(courseId, formData);
+  if (!result.ok) return result;
+  if (result.errorCount > 0) return { ok: false, error: "오류가 있는 행이 있어 저장하지 않았습니다." };
+
+  const db = getSupabase();
+  const records = result.rows.map((r) => ({
+    course_id: courseId,
+    name: r.name,
+    org: r.org,
+    phone_last4: r.phone,
+  }));
+
+  // 한 번에 저장: 중간에 실패해도 일부만 저장되지 않는다.
+  const { error } = await db.from("trainees").insert(records);
+  if (error) {
+    console.error("명단 저장 실패:", error.code, error.message);
+    return { ok: false, error: "저장 중 오류가 발생했습니다. 다시 시도해 주세요." };
+  }
+
+  revalidatePath(`/admin/courses/${courseId}`);
+  return { ok: true, count: records.length };
+}
