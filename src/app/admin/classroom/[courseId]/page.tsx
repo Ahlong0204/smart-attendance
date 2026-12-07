@@ -27,7 +27,14 @@ export default async function ClassroomPage({ params, searchParams }: PageProps<
 
   return (
     <div className="flex flex-col items-center gap-5">
-      <Link href="/admin/classroom" className="self-start text-blue-700 underline">← 과정 다시 선택</Link>
+      <div className="flex w-full flex-wrap gap-3">
+        <Link href={`/admin/courses/${course.id}`} className="rounded-xl border-2 border-blue-700 px-5 py-3 text-xl font-bold text-blue-700">
+          ← 과정 화면으로
+        </Link>
+        <Link href="/admin/classroom" className="rounded-xl border-2 border-gray-400 px-5 py-3 text-xl font-bold">
+          과정 다시 선택
+        </Link>
+      </div>
       <h1 className="text-center text-3xl font-extrabold break-keep">{course.name}</h1>
       <div className="flex gap-3">
         <Link href={`/admin/classroom/${course.id}?type=in`} className={tab(type === "in")}>입교 (오전)</Link>
