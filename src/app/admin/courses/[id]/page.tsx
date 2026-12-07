@@ -6,7 +6,8 @@ import { getCourse, isLastDay } from "@/lib/attend";
 import DemoSwitch from "@/app/admin/DemoSwitch";
 import { dateTimeKST, todayKST } from "@/lib/kst";
 import RosterUploader from "./RosterUploader";
-import { resetDevice } from "./actions";
+import { resetDevice, cancelTodayCheckout } from "./actions";
+import CancelCheckoutButton from "./CancelCheckoutButton";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -14,6 +15,7 @@ const WARNING_LABEL: Record<string, string> = {
   device_conflict: "다른 사람 기기 사용",
   device_changed: "기기 변경",
   identity_fail: "본인확인 실패",
+  admin_reset: "담당자 기록 취소",
 };
 
 export default async function CoursePage({ params }: PageProps<"/admin/courses/[id]">) {
@@ -29,9 +31,10 @@ export default async function CoursePage({ params }: PageProps<"/admin/courses/[
 
   const today = todayKST();
 
-  const [{ data: trainees }, { data: todayAtt }, { data: warnings }] = await Promise.all([
+  const [{ data: trainees }, { data: todayAtt }, { data: completions }, { data: warnings }] = await Promise.all([
     db.from("trainees").select("id, name, org, phone_last4, device_id").eq("course_id", id).order("name"),
     db.from("attendance").select("trainee_id, type").eq("course_id", id).eq("date", today),
+    db.from("survey_completions").select("trainee_id").eq("course_id", id),
     db
       .from("warnings")
       .select("id, type, detail, created_at, trainees(name)")
@@ -41,6 +44,7 @@ export default async function CoursePage({ params }: PageProps<"/admin/courses/[
   ]);
   const inToday = new Set((todayAtt ?? []).filter((a) => a.type === "in").map((a) => a.trainee_id));
   const outToday = new Set((todayAtt ?? []).filter((a) => a.type === "out").map((a) => a.trainee_id));
+  const surveyDone = new Set((completions ?? []).map((c) => c.trainee_id));
   const lastDayToday = isLastDay(course, today);
 
   return (
@@ -88,7 +92,7 @@ export default async function CoursePage({ params }: PageProps<"/admin/courses/[
               <thead className="bg-gray-100 dark:bg-gray-800">
                 <tr>
                   <th className="p-2">이름</th><th className="p-2">소속</th><th className="p-2">뒷4자리</th>
-                  <th className="p-2">기기 등록</th><th className="p-2">오늘 입교</th><th className="p-2">오늘 퇴교</th><th className="p-2"></th>
+                  <th className="p-2">기기 등록</th><th className="p-2">오늘 입교</th><th className="p-2">오늘 퇴교</th><th className="p-2">설문</th><th className="p-2"></th>
                 </tr>
               </thead>
               <tbody>
@@ -100,7 +104,13 @@ export default async function CoursePage({ params }: PageProps<"/admin/courses/[
                     <td className="p-2">{t.device_id ? "등록됨" : "-"}</td>
                     <td className="p-2">{inToday.has(t.id) ? "✅" : "-"}</td>
                     <td className="p-2">{outToday.has(t.id) ? "✅" : "-"}</td>
+                    <td className="p-2">{surveyDone.has(t.id) ? "✅" : "-"}</td>
                     <td className="p-2">
+                      {(outToday.has(t.id) || surveyDone.has(t.id)) && (
+                        <div className="mb-1">
+                          <CancelCheckoutButton action={cancelTodayCheckout.bind(null, course.id, t.id)} name={t.name} />
+                        </div>
+                      )}
                       {t.device_id && (
                         <form action={resetDevice.bind(null, course.id, t.id)}>
                           <button className="rounded border px-2 py-1 text-sm">기기 등록 초기화</button>
