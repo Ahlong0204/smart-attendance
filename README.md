@@ -1,36 +1,175 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# 스마트 출결·설문 연동 시스템
 
-## Getting Started
+> 바이브 코딩 페스타 출품작 · 국가재난안전교육원 교육 현장의 출결과 설문을 하나로 잇는 시제품
 
-First, run the development server:
+교육생은 휴대폰으로 **회전 QR**을 스캔해 입교·퇴교를 기록하고, 과정 마지막 날에는 **설문을 제출해야 퇴교가 처리**됩니다.
+담당자는 실시간 현황판으로 출석률과 수료 요건 충족 여부를 보고, 교육관리 시스템에 넣을 CSV를 내려받으며, AI가 정리한 설문 분석 보고서 초안을 받아 다음 교육 운영에 반영합니다.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+> ⚠️ 경진대회 시제품입니다. 시연과 이 저장소의 예시 데이터는 모두 **가상(합성) 데이터**입니다.
+
+---
+
+## 1. 해결하려는 문제
+
+현재 교육 현장은 수기 출결부와 교육 종료 후 URL로 받는 설문으로 운영됩니다.
+
+| # | 현장의 문제 | 이 시스템의 해결 |
+|---|---|---|
+| 1 | 종료 시간에 교육생이 수기 출결부 앞에 한꺼번에 몰린다 | 각자 휴대폰으로 QR을 스캔해 분산 처리 |
+| 2 | 대리 출결을 해도 담당자가 알 수 없다 | 30초마다 바뀌는 QR + 1기기 1인 확인 + 경고 기록 |
+| 3 | 담당자가 수기 출결을 교육관리 시스템에 다시 입력한다 | 출결 기록이 곧바로 DB에 저장되고 CSV로 내려받기 |
+| 4 | 설문을 끝내지 않은 교육생도 수료증을 받는다 | 마지막 날 **설문을 제출해야 퇴교 처리**, 수료 요건에 설문 완료 포함 |
+| 5 | 설문 결과를 다음 교육 운영에 반영하기 어렵다 | 5점 문항 통계 + AI 서술형 분석 보고서 초안 |
+
+## 2. 핵심 규칙
+
+- 출결은 **하루 2회**: 오전 입교, 오후 퇴교
+- 출석률 = 완료한 출결 횟수 ÷ (교육일수 × 2) × 100 (100%를 넘지 않음)
+- **수료 요건 = 출석률 80% 이상 AND 설문 완료**
+- 설문은 과정 **마지막 날 퇴교** 때 진행하며, 제출해야 그날 퇴교가 처리됨
+- 같은 날 같은 구분(입교/퇴교)은 한 번만 기록. 중복 스캔은 "이미 처리됨"으로 안내
+
+## 3. 주요 기능
+
+### 교육생 (휴대폰)
+QR 스캔 → 본인확인(최초 1회: 이름 + 연락처 뒷 4자리) → 입교/퇴교 완료 화면.
+마지막 날 퇴교 때는 설문 7문항 → 제출 후 퇴교 완료와 함께 **본인 출석률과 수료 요건 충족 여부**를 표시합니다. 모든 화면은 한국어, 큰 글씨·큰 버튼입니다.
+
+### 강의실 화면 (PC/TV, 담당자 로그인)
+과정과 입교/퇴교 모드를 고르면 **30초마다 바뀌는 QR**과 남은 시간이 표시됩니다. 전체 화면 버튼이 있습니다.
+
+### 담당자 화면 (PC, 로그인 필요)
+- 과정 등록, 교육생 명단 CSV 업로드 (미리보기 → 오류 행 표시 → 확인 후 저장)
+- **실시간 현황판** (10초마다 자동 갱신): 입교·퇴교·미퇴교·설문 미완료·경고, 교육생별 출석률과 수료 판정, 필터
+- **교육관리 시스템 입력용 CSV 다운로드** (엑셀에서 한글이 깨지지 않는 UTF-8 BOM, 날짜별 입교·퇴교 시각 포함)
+- **AI 설문 분석**: 5점 문항 평균·분포(코드 계산) + 서술형 요약·분류 보고서 초안(Gemini), 텍스트 파일 다운로드
+- 시연 모드("오늘을 마지막 날로 간주") 스위치, 오늘 퇴교 기록 취소·기기 등록 초기화(시연·정정용)
+
+## 4. 기술 구성
+
+| 구분 | 사용 기술 |
+|---|---|
+| 웹 | Next.js 16 (App Router), TypeScript, Tailwind CSS |
+| 배포 | Vercel (Hobby 무료 플랜) |
+| 데이터베이스 | Supabase (PostgreSQL), 지역: Seoul (`ap-northeast-2`) |
+| AI | Google Gemini API (무료 키), 기본 모델 `gemini-3.5-flash-lite` |
+| 멈춤 방지 | Vercel Cron이 하루 1회 `/api/health` 호출 → Supabase 무료 프로젝트 비활성 정지 방지 |
+
+```
+src/app/login                      담당자 로그인
+src/app/admin                      담당자 화면 (과정, 명단, 현황판, 강의실 QR, AI 설문 분석)
+src/app/attend/[courseId]          교육생 출결 화면 (QR로 진입)
+src/app/api/attend                 출결·설문 제출 API
+src/app/api/admin                  QR 토큰, CSV 다운로드, AI 분석 API (담당자 전용)
+src/app/api/health                 DB 연결 확인 (Cron이 호출)
+src/lib                            출결 규칙, QR 토큰, 설문, 통계, Gemini 호출 등 서버 로직
+supabase/schema.sql                테이블 생성 SQL (RLS 포함)
+scripts/seed-demo.mjs              시연용 가상 데이터 생성
+sample/교육생명단_가상30명.csv       시연용 가상 명단
+docs/시연체크리스트.md              시연 순서와 확인 포인트
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## 5. 설치·실행 방법
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### 준비물
+- Node.js 20.9 이상 (개발은 Node 24로 진행), npm
+- [Supabase](https://supabase.com) 계정 (프로젝트 지역은 **Seoul**)
+- [Google AI Studio](https://aistudio.google.com) 계정 (Gemini API 키, AI 분석에만 필요)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+### 순서
+1. **내려받기와 설치**
+   ```bash
+   git clone <이 저장소 주소>
+   cd smart-attendance
+   npm install
+   ```
+2. **Supabase 프로젝트 만들기**: 지역을 Seoul로 만들고, **SQL Editor**에서 `supabase/schema.sql` 전체를 붙여넣어 실행합니다. (여러 번 실행해도 안전합니다.)
+3. **환경변수 파일 만들기**: `.env.example`을 복사해 `.env.local`을 만들고 값을 채웁니다. 키 값은 이 저장소에 적지 않습니다.
 
-## Learn More
+   | 항목 | 설명 | 어디서 얻나 |
+   |---|---|---|
+   | `NEXT_PUBLIC_SUPABASE_URL` | Supabase 프로젝트 주소 | Supabase → Project Settings → Data API |
+   | `SUPABASE_SERVICE_ROLE_KEY` | Supabase **비밀 키**(`sb_secret_…`). 서버에서만 사용 | Supabase → Project Settings → API Keys → Secret keys |
+   | `QR_SECRET` | QR 토큰 서명용 무작위 문자열(32자 이상) | `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
+   | `ADMIN_PASSWORD` | 담당자 로그인 비밀번호(12자 이상 권장) | 직접 정함 |
+   | `GEMINI_API_KEY` | Gemini API 키 | Google AI Studio → Get API key |
+   | `GEMINI_MODEL` | (선택) Gemini 모델명. 비우면 `gemini-3.5-flash-lite` | — |
 
-To learn more about Next.js, take a look at the following resources:
+4. **실행**
+   ```bash
+   npm run dev          # 개발 서버: http://localhost:3000
+   ```
+   `/` 화면에 **✅ 연결 성공**이 보이면 DB 연결이 정상입니다. 담당자 화면은 `/admin`입니다.
+5. **시연용 가상 데이터 만들기** (선택)
+   ```bash
+   npm run seed:demo              # "[시연] 재난안전 기본과정 (3일)" 생성
+   npm run seed:demo -- --reset   # 지우고 다시 만들기
+   ```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+### 배포 (Vercel)
+1. 이 저장소를 GitHub에 올리고 Vercel에서 **Add New → Project → Import**합니다.
+2. **Environment Variables**에 위 5개 값(필요하면 `GEMINI_MODEL`)을 등록합니다. 비밀 값(`SUPABASE_SERVICE_ROLE_KEY`, `QR_SECRET`, `ADMIN_PASSWORD`, `GEMINI_API_KEY`)은 **Sensitive**로 저장합니다.
+3. **Deploy** 후, 값을 바꿀 때마다 **Redeploy**해야 반영됩니다.
+4. `vercel.json`의 Cron 설정(`0 20 * * *` = 매일 한국 시각 오전 5시경, UTC 기준 20시)이 `/api/health`를 하루 1회 호출해 Supabase 무료 프로젝트가 비활성으로 멈추는 것을 막습니다. Hobby 플랜의 Cron은 정확한 시각이 아니라 그 시간대 안에서 실행됩니다.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+### 명령어
+| 명령 | 용도 |
+|---|---|
+| `npm run dev` | 개발 서버 |
+| `npm run build` / `npm start` | 배포용 빌드와 실행 |
+| `npm run lint` | 코드 검사 |
+| `npm run seed:demo` | 시연용 가상 데이터 생성 |
 
-## Deploy on Vercel
+## 6. 시연 방법
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+순서와 확인 포인트는 [docs/시연체크리스트.md](docs/시연체크리스트.md)를 따릅니다.
+흐름: **명단 업로드 → QR 입교 → 퇴교 + 설문 → 현황판 → CSV → AI 분석**
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- **담당자 비밀번호는 이 저장소와 문서에 적지 않습니다.** `ADMIN_PASSWORD` 환경변수 값이며, 시연 당일 심사위원·참관자에게 **구두 또는 별도 메시지로 따로 안내**합니다. 시연이 끝나면 Vercel의 `ADMIN_PASSWORD`를 바꾸고 Redeploy하세요.
+- 교육생 역할은 휴대폰으로, 담당자 역할은 PC로 진행합니다. 휴대폰은 모바일 데이터로도 됩니다.
+- 시연은 **가상 명단·가상 응답만** 사용합니다.
+
+## 7. 보안·익명성 설계
+
+### 데이터 접근
+- 모든 테이블에 **RLS를 켜고 공개(anon) 정책은 만들지 않았습니다.** 브라우저는 DB에 직접 접근하지 않습니다.
+- 모든 읽기·쓰기는 Next.js 서버(Route Handler·Server Action)에서 Supabase 비밀 키로만 합니다.
+- 비밀값은 `.env.local`(로컬)과 Vercel 환경변수에만 있고, `.gitignore`가 `.env*`를 제외합니다. (키 이름만 있는 `.env.example`만 올라갑니다.)
+- 담당자 로그인: `ADMIN_PASSWORD` 확인 후 **서명된 httpOnly 쿠키**(12시간)를 발급합니다. 모든 담당자 화면·API·서버 액션이 각각 로그인을 다시 확인합니다. 비밀번호가 틀리면 1초 지연을 둡니다.
+
+### 대리 출결 방지
+1. **회전 QR**: 토큰 = `HMAC(QR_SECRET, 과정ID + 구분 + 30초 시간창 번호)`. 서버는 **현재 또는 직전 시간창**의 토큰만 인정합니다. 입교용 토큰으로 퇴교하거나 다른 과정에 쓸 수 없습니다.
+2. **1기기 1인**: 첫 출결 때 이름 + 연락처 뒷 4자리를 명단과 대조하고 기기 ID(브라우저에 저장한 무작위 UUID)를 등록합니다. 이미 다른 사람이 등록한 기기로 출결하면 **차단하고 경고**를 남기며, 본인이 다른 기기로 바꾼 경우는 출결은 허용하되 **경고로 남겨** 담당자가 확인합니다. DB의 유일성 규칙으로도 한 기기를 두 사람이 등록하지 못하게 막습니다.
+3. 같은 기기에서 본인확인에 5번 실패하면 10분간 잠깁니다.
+4. 위치 확인은 이번 범위에서 제외했습니다. (향후 계획 참고)
+
+### 설문 익명성
+- 출결 쪽(`survey_completions`)에는 **설문 완료 여부만** 기록합니다.
+- 설문 응답(`survey_responses`)은 **이름·연락처·교육생ID 없이** 과정ID, 제출 **날짜**, 응답 내용만 저장합니다. 시각은 저장하지 않아, 완료 시각과 대조해 누구의 응답인지 알아내는 것을 막습니다.
+- 설문 작성에는 시간이 걸려 QR 토큰이 만료되므로, 본인확인을 통과한 시점에 서버가 20분짜리 **설문 통행증**(교육생·기기·과정에 묶인 서명)을 발급하고 제출은 이 통행증으로 받습니다.
+- AI에는 **서술형 응답의 글만** 보냅니다. 이름·점수·과정명은 보내지 않습니다.
+
+### 기타
+- CSV 다운로드는 엑셀 수식 주입을 막기 위해 `=`, `+`, `-`, `@`로 시작하는 글자를 무해하게 바꿉니다.
+- AI 보고서는 **"AI 생성 초안 - 담당자 검토 필요"** 로 표시합니다. 프롬프트에는 "주어진 응답에만 근거하고 없는 내용을 지어내지 말 것"을 넣었고, AI가 응답에서 인용했다고 적은 문장이 실제 응답에 없으면 코드가 제거합니다. 5점 문항 평균·분포는 AI가 아니라 코드로 계산합니다.
+
+### 알려진 한계
+- 이름과 연락처 뒷 4자리를 아는 사람이 다른 기기로 출결하면 통과하며 **경고로만** 남습니다. (담당자 확인 방식)
+- 처음 출결하는 교육생이 QR 스캔 뒤 60초 넘게 입력하면 QR을 다시 스캔해야 합니다. (QR 유효 시간 규칙 때문)
+- 설문 응답은 익명으로 저장되지만, **Supabase 대시보드로 DB 내부 정보까지 직접 들여다볼 수 있는 관리자**가 처리 순서 등을 이용해 추정할 여지가 이론상 있습니다. 담당자 화면과 CSV로는 연결되지 않습니다.
+- Gemini 무료 키로 보낸 내용은 Google 서비스 개선에 쓰일 수 있다고 안내되어 있습니다. 실제 교육 데이터에는 유료 키 사용을 검토해야 합니다.
+- 담당자 로그인은 비밀번호 하나를 공유하는 시제품 방식입니다.
+
+## 8. 향후 계획
+
+- **위치 확인**: 강의실 위치 근처에서만 출결되도록 하는 기능 (이번 범위에서 제외)
+- 담당자 개인 계정과 권한 구분, 로그인 시도 제한 강화
+- 경고에 "확인 완료" 처리와 담당자 메모 추가
+- AI 분석 보고서 저장과 기수별 비교
+- 교육관리 시스템과 CSV가 아닌 직접 연동
+- 교육일을 날짜별로 직접 지정 (주말·휴강일 처리)
+- 설문 문항을 담당자가 과정별로 편집
+
+---
+
+문서 작성 환경: Windows, VS Code, Node.js 24.
