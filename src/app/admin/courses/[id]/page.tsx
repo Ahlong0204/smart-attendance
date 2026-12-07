@@ -58,6 +58,13 @@ export default async function CoursePage({ params }: PageProps<"/admin/courses/[
         실시간 현황판 · 수료 판정 · CSV 다운로드 →
       </Link>
 
+      <Link
+        href={`/admin/courses/${course.id}/survey`}
+        className="block rounded-xl bg-violet-700 p-4 text-center text-2xl font-bold text-white"
+      >
+        AI 설문 분석 · 보고서 다운로드 →
+      </Link>
+
       <DemoSwitch courseId={course.id} enabled={course.demo_last_day} />
       {lastDayToday && (
         <p className="rounded-xl bg-amber-100 p-3 text-lg font-semibold text-black">

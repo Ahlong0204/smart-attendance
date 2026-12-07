@@ -51,6 +51,12 @@ export default async function DashboardPage({ params, searchParams }: PageProps<
             {d.course.name} · {d.course.start_date} ~ {d.course.end_date} · 교육일수 {d.course.days}일 · 오늘 {d.today}
           </p>
         </div>
+        <Link
+          href={`/admin/courses/${d.course.id}/survey`}
+          className="rounded-lg bg-violet-700 px-5 py-3 text-lg font-bold text-white"
+        >
+          AI 설문 분석
+        </Link>
         <a
           href={`/api/admin/courses/${d.course.id}/export`}
           className="rounded-lg bg-green-700 px-5 py-3 text-lg font-bold text-white"
