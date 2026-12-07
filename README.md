@@ -112,6 +112,12 @@ docs/시연체크리스트.md              시연 순서와 확인 포인트
 3. **Deploy** 후, 값을 바꿀 때마다 **Redeploy**해야 반영됩니다.
 4. `vercel.json`의 Cron 설정(`0 20 * * *` = 매일 한국 시각 오전 5시경, UTC 기준 20시)이 `/api/health`를 하루 1회 호출해 Supabase 무료 프로젝트가 비활성으로 멈추는 것을 막습니다. Hobby 플랜의 Cron은 정확한 시각이 아니라 그 시간대 안에서 실행됩니다.
 
+   **Cron 동작 확인과 참고 사항**
+   - 배포 후 Vercel 프로젝트의 **Settings → Cron Jobs**에 `/api/health`가 **Active**로 보이면 등록된 것입니다. 첫 실행 전에는 실행 횟수(Invocations)가 `—`로 표시되며, 실행된 뒤에는 횟수가 올라가고 **Logs**에서 응답(200)을 볼 수 있습니다.
+   - Cron은 **vercel.json이 포함된 Production 배포가 끝난 뒤**에 목록에 나타납니다. 배포 직후 보이지 않으면 배포 상태가 **Ready**인지 확인하고 새로고침하세요.
+   - 2026년 12월 기준 Vercel 화면에는 이 기능이 **Legacy**로 표시되며 "Cron jobs are deprecated. Move to Schedules…" 안내가 나옵니다. 현재는 정상 동작(Active)하지만, 후속 기능인 **Schedules**로의 이전이 필요해질 수 있습니다. 제출·시연 시기에 맞춰 이 화면을 한 번 더 확인하세요. (Schedules의 설정 방법과 무료 플랜 조건은 이 저장소에서 확인하지 않았습니다.)
+   - 멈춤 방지용 호출은 `/api/health`가 DB를 한 번 조회하는 것으로 이루어집니다. Cron이 동작하지 않는 경우를 대비해, 같은 주소를 하루 한 번 이상 호출하는 다른 방법(예: GitHub Actions의 예약 실행)으로 바꿀 수 있습니다.
+
 ### 명령어
 | 명령 | 용도 |
 |---|---|
