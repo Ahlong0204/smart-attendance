@@ -5,6 +5,7 @@ import { requireAdmin } from "@/lib/auth";
 import { getSupabase } from "@/lib/supabase";
 import { checkRoster, decodeCsv, keyOf, type RosterResult } from "@/lib/roster";
 import { todayKST } from "@/lib/kst";
+import { fetchAll } from "@/lib/db";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_BYTES = 500_000;
@@ -20,16 +21,17 @@ async function readAndCheck(courseId: string, formData: FormData): Promise<Roste
   const { data: course } = await db.from("courses").select("id").eq("id", courseId).maybeSingle();
   if (!course) return { ok: false, error: "과정을 찾을 수 없습니다." };
 
-  const { data: existing, error } = await db
-    .from("trainees")
-    .select("name, phone_last4")
-    .eq("course_id", courseId);
-  if (error) {
-    console.error("명단 조회 실패:", error.code, error.message);
+  let existing: { name: string; phone_last4: string }[];
+  try {
+    existing = await fetchAll((from, to) =>
+      db.from("trainees").select("name, phone_last4").eq("course_id", courseId).order("id").range(from, to),
+    );
+  } catch (e) {
+    console.error("명단 조회 실패:", e instanceof Error ? e.message : e);
     return { ok: false, error: "기존 명단을 불러오지 못했습니다." };
   }
 
-  const set = new Set((existing ?? []).map((t) => keyOf(t.name, t.phone_last4)));
+  const set = new Set(existing.map((t) => keyOf(t.name, t.phone_last4)));
   return checkRoster(decodeCsv(await file.arrayBuffer()), set);
 }
 

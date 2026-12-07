@@ -22,3 +22,13 @@ export function dateTimeKST(iso: string): string {
     hour12: true,
   }).format(new Date(iso));
 }
+
+/** CSV용 24시간제 시각 (예: 09:12) */
+export function hmKST(iso: string): string {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Seoul",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(new Date(iso));
+}

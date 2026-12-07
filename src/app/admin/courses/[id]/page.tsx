@@ -5,18 +5,12 @@ import { getSupabase } from "@/lib/supabase";
 import { getCourse, isLastDay } from "@/lib/attend";
 import DemoSwitch from "@/app/admin/DemoSwitch";
 import { dateTimeKST, todayKST } from "@/lib/kst";
+import { WARNING_LABEL } from "@/lib/labels";
 import RosterUploader from "./RosterUploader";
 import { resetDevice, cancelTodayCheckout } from "./actions";
 import CancelCheckoutButton from "./CancelCheckoutButton";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const WARNING_LABEL: Record<string, string> = {
-  device_conflict: "다른 사람 기기 사용",
-  device_changed: "기기 변경",
-  identity_fail: "본인확인 실패",
-  admin_reset: "담당자 기록 취소",
-};
 
 export default async function CoursePage({ params }: PageProps<"/admin/courses/[id]">) {
   await requireAdmin(); // 레이아웃과 별개로 페이지에서도 반드시 확인
@@ -56,6 +50,13 @@ export default async function CoursePage({ params }: PageProps<"/admin/courses/[
           {course.start_date} ~ {course.end_date} · 교육일수 {course.days}일
         </p>
       </div>
+
+      <Link
+        href={`/admin/courses/${course.id}/dashboard`}
+        className="block rounded-xl bg-blue-700 p-4 text-center text-2xl font-bold text-white"
+      >
+        실시간 현황판 · 수료 판정 · CSV 다운로드 →
+      </Link>
 
       <DemoSwitch courseId={course.id} enabled={course.demo_last_day} />
       {lastDayToday && (

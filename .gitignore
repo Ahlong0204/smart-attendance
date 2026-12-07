@@ -39,3 +39,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# 다운로드한 출결 현황 CSV(결과물)는 올리지 않는다
+sample/출결현황_*.csv
